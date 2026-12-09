@@ -41,8 +41,8 @@
       <p class="hint" id="fileInfo"></p>
     </div>
     <div class="card">
-      <p><b>2)</b> اضغط الزر، وبعدين خلّ الجوال الثاني يمسح الباركود:</p>
-      <button class="btn" id="makeOffer">أنشئ الباركود</button>
+      <p><b>2)</b> خلّ الجوال الثاني يمسح هذا الباركود:</p>
+      <button class="btn hidden" id="makeOffer">أنشئ الباركود</button>
       <div id="offerQr"></div>
     </div>
     <div class="card">
@@ -85,6 +85,11 @@
         <p class="hint">انسخ هذا النص وارسله للجوال الأول:</p>
         <textarea id="answerTxt" readonly></textarea>
       </details>
+    </div>
+    <div class="card hidden" id="askCard">
+      <p><b id="askText"></b></p>
+      <button class="btn" id="acceptBtn">قبول</button>
+      <button class="btn alt" id="rejectBtn">رفض</button>
     </div>
     <div class="card">
       <p><b>الملفات المستلمة:</b></p>
@@ -177,6 +182,7 @@
     files = [...e.target.files];
     const total = files.reduce((a, f) => a + f.size, 0);
     $('fileInfo').textContent = files.length ? `${files.length} ملف — ${(total / 1048576).toFixed(1)} MB` : '';
+    if (files.length) $('makeOffer').click();   // الباركود يطلع تلقائياً بعد اختيار الملفات
   };
 
   $('makeOffer').onclick = async () => {
@@ -187,7 +193,15 @@
       pc = new RTCPeerConnection(RTC_CONFIG);
       dc = pc.createDataChannel('files');
       dc.binaryType = 'arraybuffer';
-      dc.onopen = () => { $('sendStatus').textContent = 'تم الاتصال، جاري الإرسال...'; sendFiles(); };
+      dc.onopen = () => {
+        $('sendStatus').textContent = 'تم الاتصال، بانتظار موافقة الجوال الثاني...';
+        dc.send(JSON.stringify({ k: 'ask', files: files.map(f => ({ name: f.name, size: f.size })) }));
+      };
+      dc.onmessage = e => {
+        const m = JSON.parse(e.data);
+        if (m.k === 'yes') sendFiles();
+        else if (m.k === 'no') $('sendStatus').textContent = 'الجوال الثاني رفض الاستقبال';
+      };
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       await waitIce(pc);
@@ -235,7 +249,7 @@
   }
 
   // ---------- الاستقبال ----------
-  let rpc = null, cur = null;
+  let rpc = null, cur = null, rch = null;
 
   async function receiveOffer(txt) {
     try {
@@ -243,6 +257,7 @@
       rpc = new RTCPeerConnection(RTC_CONFIG);
       rpc.ondatachannel = e => {
         const ch = e.channel;
+        rch = ch;
         ch.binaryType = 'arraybuffer';
         ch.onopen = () => { $('recvStatus').textContent = 'تم الاتصال، بانتظار الملفات...'; };
         ch.onmessage = onMsg;
@@ -268,6 +283,10 @@
   function onMsg(e) {
     if (typeof e.data === 'string') {
       const m = JSON.parse(e.data);
+      if (m.k === 'ask') {
+        showAsk(m.files);
+        return;
+      }
       if (m.k === 'meta') {
         cur = { name: m.name, type: m.type, parts: [] };
         $('recvStatus').textContent = `جاري الاستقبال ${m.idx} من ${m.total}: ${m.name}`;
@@ -280,6 +299,23 @@
     } else if (cur) {
       cur.parts.push(e.data);
     }
+  }
+
+  // ---------- طلب القبول (مثل الإيردروب) ----------
+  function showAsk(list) {
+    const total = list.reduce((a, f) => a + f.size, 0);
+    $('askText').textContent = `جوال ثاني يبي يرسل لك ${list.length} ملف (${(total / 1048576).toFixed(1)} MB). تقبل؟`;
+    $('askCard').classList.remove('hidden');
+    $('acceptBtn').onclick = () => {
+      rch.send(JSON.stringify({ k: 'yes' }));
+      $('askCard').classList.add('hidden');
+      $('recvStatus').textContent = 'تم القبول، جاري الاستقبال...';
+    };
+    $('rejectBtn').onclick = () => {
+      rch.send(JSON.stringify({ k: 'no' }));
+      $('askCard').classList.add('hidden');
+      $('recvStatus').textContent = 'تم الرفض';
+    };
   }
 
   function addFile(name, blob) {
