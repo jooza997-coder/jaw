@@ -45,7 +45,7 @@
       <button class="btn hidden" id="makeOffer">أنشئ الباركود</button>
       <div id="offerQr"></div>
     </div>
-    <div class="card">
+    <div class="card hidden" id="answerStep">
       <p><b>3)</b> امسح الباركود اللي يطلع من الجوال الثاني:</p>
       <button class="btn" id="scanAnswer" disabled>امسح باركود الجوال الثاني</button>
       <video id="vidS" class="hidden" playsinline muted></video>
@@ -102,6 +102,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
   const RTC_CONFIG = { iceServers: [] };   // بدون إنترنت: الاتصال عبر نفس الواي فاي
   const CHUNK = 16384;                     // حجم القطعة (الحد الآمن للمتصفحات)
@@ -202,7 +203,41 @@
   }
 
   // ---------- الإرسال ----------
-  let pc = null, dc = null, files = [];
+  let pc = null, dc = null, files = [], sendPeer = null, recvPeer = null;
+
+  async function askCamera() {
+    // نطلب إذن الكاميرا أول، عشان المتصفح يعطي عنوان الجوال الحقيقي (وإلا يخفيه)
+    try { const t = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); t.getTracks().forEach(x => x.stop()); } catch (e) {}
+  }
+
+  async function startPeerSend() {
+    await askCamera();
+    await new Promise((resolve, reject) => {
+      const peer = new Peer();
+      sendPeer = peer;
+      const to = setTimeout(() => reject(new Error('timeout')), 8000);
+      peer.on('open', id => {
+        clearTimeout(to);
+        showQr($('offerQr'), location.origin + location.pathname + '#p=' + id);
+        $('sendStatus').textContent = 'خلّ الجوال الثاني يمسح الباركود...';
+        resolve();
+      });
+      peer.on('error', e => { clearTimeout(to); reject(e); $('sendStatus').textContent = 'صار خطأ: ' + (e.type || e.message); });
+      peer.on('connection', conn => {
+        dc = conn;
+        conn.on('open', () => {
+          try { conn.dataChannel.binaryType = 'arraybuffer'; } catch (e) {}
+          $('sendStatus').textContent = 'تم الاتصال، بانتظار موافقة الجوال الثاني...';
+          conn.send(JSON.stringify({ k: 'ask', files: files.map(f => ({ name: f.name, size: f.size })) }));
+        });
+        conn.on('data', d => {
+          const m = JSON.parse(d);
+          if (m.k === 'yes') sendFiles();
+          else if (m.k === 'no') $('sendStatus').textContent = 'الجوال الثاني رفض الاستقبال';
+        });
+      });
+    });
+  }
 
   $('files').onchange = e => {
     files = [...e.target.files];
@@ -213,6 +248,12 @@
 
   $('makeOffer').onclick = async () => {
     if (!files.length) { alert('اختر الصور أول'); return; }
+    // الطريقة الأساسية: مسحة وحدة عن طريق سيرفر وسيط مجاني. وإذا ما اشتغل ننزل للطريقة اليدوية.
+    if (window.Peer) {
+      try { await startPeerSend(); return; }
+      catch (e) { try { sendPeer && sendPeer.destroy(); } catch (x) {} sendPeer = null; dc = null; }
+    }
+    $('answerStep').classList.remove('hidden');
     try {
       // نطلب إذن الكاميرا قبل إنشاء الاتصال، عشان المتصفح يعطي عنوان الجوال الحقيقي (وإلا يخفيه)
       try { const t = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); t.getTracks().forEach(x => x.stop()); } catch (e) {}
@@ -263,7 +304,7 @@
         let offset = 0;
         while (offset < f.size) {
           const buf = await f.slice(offset, offset + CHUNK).arrayBuffer();
-          while (dc.bufferedAmount > 4 * 1024 * 1024) await new Promise(r => setTimeout(r, 50));
+          while (((dc.dataChannel || dc).bufferedAmount || 0) > 4 * 1024 * 1024) await new Promise(r => setTimeout(r, 50));
           dc.send(buf);
           offset += buf.byteLength;
           $('sendBar').style.width = ((i + offset / f.size) / total * 100) + '%';
@@ -277,6 +318,33 @@
 
   // ---------- الاستقبال ----------
   let rpc = null, cur = null, rch = null;
+
+  function receivePeer(id) {
+    show('recv');
+    $('recvStatus').textContent = 'جاري الاتصال...';
+    (async () => {
+      await askCamera();
+      const peer = new Peer();
+      recvPeer = peer;
+      peer.on('error', e => { $('recvStatus').textContent = 'ما قدرت أتصل: ' + (e.type || e.message); });
+      peer.on('open', () => {
+        const conn = peer.connect(id, { serialization: 'raw', reliable: true });
+        rch = conn;
+        conn.on('open', () => {
+          try { conn.dataChannel.binaryType = 'arraybuffer'; } catch (e) {}
+          $('recvStatus').textContent = 'تم الاتصال، بانتظار الملفات...';
+        });
+        conn.on('data', d => onMsg({ data: d }));
+        conn.on('error', e => { $('recvStatus').textContent = 'خطأ في الاتصال: ' + (e.type || e.message); });
+      });
+    })();
+  }
+
+  function receiveScanned(txt) {
+    const k = txt.indexOf('#p=');
+    if (k >= 0) return receivePeer(txt.slice(k + 3).trim());
+    return receiveOffer(txt);
+  }
 
   async function receiveOffer(txt) {
     try {
@@ -303,10 +371,10 @@
   }
 
   $('scanOffer').onclick = async () => {
-    try { await receiveOffer(await scanOnce($('vidR'))); }
+    try { receiveScanned(await scanOnce($('vidR'))); }
     catch (e) { $('recvStatus').textContent = e.message; }
   };
-  $('useOffer').onclick = () => receiveOffer($('offerPaste').value);
+  $('useOffer').onclick = () => receiveScanned($('offerPaste').value);
 
   function onMsg(e) {
     if (typeof e.data === 'string') {
@@ -373,7 +441,11 @@
   }
 
   // لما الجوال الثاني يفتح الرابط من الباركود، الصفحة تبدأ الاتصال تلقائياً
-  if (location.hash.startsWith('#o=')) {
+  if (location.hash.startsWith('#p=')) {
+    const pid = location.hash.slice(3);
+    history.replaceState(null, '', location.pathname);
+    receivePeer(pid);
+  } else if (location.hash.startsWith('#o=')) {
     const offerTxt = location.hash.slice(3);
     history.replaceState(null, '', location.pathname);
     show('recv');
@@ -385,6 +457,9 @@
     try { dc && dc.close(); } catch (e) {}
     try { pc && pc.close(); } catch (e) {}
     try { rpc && rpc.close(); } catch (e) {}
+    try { sendPeer && sendPeer.destroy(); } catch (e) {}
+    try { recvPeer && recvPeer.destroy(); } catch (e) {}
+    sendPeer = recvPeer = null;
     pc = rpc = dc = null;
     document.querySelectorAll('video').forEach(v => {
       if (v.srcObject) { v.srcObject.getTracks().forEach(t => t.stop()); v.srcObject = null; }
