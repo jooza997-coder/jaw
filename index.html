@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>جَو — نقل الصور بين الجوالات</title>
+<style>
+  body { font-family: Tahoma, Arial, sans-serif; margin: 0; background: #f4f6fb; color: #18181b; }
+  header { background: #0f4185; color: #fff; padding: 14px 16px; font-weight: 700; font-size: 18px; }
+  main { padding: 14px; max-width: 520px; margin: 0 auto; }
+  .btn { display: block; width: 100%; box-sizing: border-box; padding: 14px; border: 0; border-radius: 12px; background: #1a8cff; color: #fff; font-size: 16px; font-weight: 700; margin: 8px 0; text-align: center; text-decoration: none; cursor: pointer; }
+  .btn:disabled { background: #94a3b8; }
+  .btn.alt { background: #e2e8f0; color: #18181b; }
+  .card { background: #fff; border-radius: 14px; padding: 14px; margin: 10px 0; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .hint { font-size: 13px; color: #64748b; }
+  video { width: 100%; border-radius: 12px; background: #000; margin-top: 8px; }
+  textarea { width: 100%; height: 70px; direction: ltr; font-size: 11px; box-sizing: border-box; margin-top: 6px; }
+  .progress { height: 10px; background: #e2e8f0; border-radius: 6px; overflow: hidden; margin-top: 8px; }
+  .progress div { height: 100%; background: #1a8cff; width: 0; }
+  .hidden { display: none !important; }
+  details { margin-top: 10px; font-size: 13px; }
+  #offerQr img, #answerQr img { display: block; width: 100%; max-width: 380px; height: auto; margin: 8px auto; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<header>جَو — نقل الصور والفيديوهات بين الجوالات</header>
+<main>
+
+  <!-- الشاشة الرئيسية -->
+  <section id="home">
+    <button class="btn" id="goSend">أرسل صور من هذا الجوال</button>
+    <button class="btn" id="goRecv">أستقبل صور في هذا الجوال</button>
+    <p class="hint">الجوالين لازم يكونون على نفس الواي فاي. افتح الصفحة في Safari أو Chrome.</p>
+  </section>
+
+  <!-- شاشة الإرسال -->
+  <section id="send" class="hidden">
+    <div class="card">
+      <p><b>1)</b> اختر الصور والفيديوهات:</p>
+      <input type="file" id="files" multiple>
+      <p class="hint" id="fileInfo"></p>
+    </div>
+    <div class="card">
+      <p><b>2)</b> اضغط الزر، وبعدين خلّ الجوال الثاني يمسح الباركود:</p>
+      <button class="btn" id="makeOffer">أنشئ الباركود</button>
+      <div id="offerQr"></div>
+    </div>
+    <div class="card">
+      <p><b>3)</b> امسح الباركود اللي يطلع من الجوال الثاني:</p>
+      <button class="btn" id="scanAnswer" disabled>امسح باركود الجوال الثاني</button>
+      <video id="vidS" class="hidden" playsinline muted></video>
+      <p class="hint" id="sendStatus"></p>
+      <div class="progress hidden" id="sendBarWrap"><div id="sendBar"></div></div>
+      <details>
+        <summary>إذا ما يشتغل المسح، استخدم النص بدل الباركود</summary>
+        <p class="hint">انسخ هذا النص للجوال الثاني:</p>
+        <textarea id="offerTxt" readonly></textarea>
+        <p class="hint">والصق فيه النص اللي يطلع من الجوال الثاني:</p>
+        <textarea id="answerPaste"></textarea>
+        <button class="btn alt" id="useAnswer">استخدم النص</button>
+      </details>
+    </div>
+    <button class="btn alt" id="backS">رجوع</button>
+  </section>
+
+  <!-- شاشة الاستقبال -->
+  <section id="recv" class="hidden">
+    <div class="card">
+      <p><b>1)</b> امسح الباركود اللي يطلع من الجوال الأول:</p>
+      <button class="btn" id="scanOffer">افتح الكاميرا للمسح</button>
+      <video id="vidR" class="hidden" playsinline muted></video>
+      <p class="hint" id="recvStatus"></p>
+      <details>
+        <summary>إذا ما يشتغل المسح، الصق النص بدل الباركود</summary>
+        <p class="hint">الصق هنا النص اللي طلع من الجوال الأول:</p>
+        <textarea id="offerPaste"></textarea>
+        <button class="btn alt" id="useOffer">استخدم النص</button>
+      </details>
+    </div>
+    <div class="card hidden" id="answerCard">
+      <p><b>2)</b> خلّ الجوال الأول يمسح هذا الباركود:</p>
+      <div id="answerQr"></div>
+      <details>
+        <summary>إذا ما يشتغل المسح، استخدم النص بدل الباركود</summary>
+        <p class="hint">انسخ هذا النص وارسله للجوال الأول:</p>
+        <textarea id="answerTxt" readonly></textarea>
+      </details>
+    </div>
+    <div class="card">
+      <p><b>الملفات المستلمة:</b></p>
+      <div id="list"></div>
+    </div>
+    <button class="btn alt" id="backR">رجوع</button>
+  </section>
+
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>
+  const RTC_CONFIG = { iceServers: [] };   // بدون إنترنت: الاتصال عبر نفس الواي فاي
+  const CHUNK = 16384;                     // حجم القطعة (الحد الآمن للمتصفحات)
+  const $ = id => document.getElementById(id);
+
+  function show(id) {
+    ['home', 'send', 'recv'].forEach(s => $(s).classList.toggle('hidden', s !== id));
+  }
+  $('goSend').onclick = () => show('send');
+  $('goRecv').onclick = () => show('recv');
+  $('backS').onclick = $('backR').onclick = () => { cleanup(); show('home'); };
+
+  // ---------- ترميز الاتصال ----------
+  function encode(desc) { return btoa(unescape(encodeURIComponent(JSON.stringify({ t: desc.type, s: desc.sdp })))); }
+  function decode(str) {
+    const o = JSON.parse(decodeURIComponent(escape(atob(str.trim()))));
+    if (!o.t || !o.s) throw new Error('هذا ما هو كود نقل صحيح');
+    return { type: o.t, sdp: o.s };
+  }
+
+  function waitIce(pc) {
+    return new Promise(res => {
+      if (pc.iceGatheringState === 'complete') return res();
+      const t = setTimeout(res, 4000);
+      pc.addEventListener('icegatheringstatechange', () => {
+        if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); }
+      });
+    });
+  }
+
+  function showQr(el, text) {
+    const q = qrcode(0, 'L');
+    q.addData(text);
+    q.make();
+    el.innerHTML = q.createImgTag(6, 8);
+  }
+
+  // ---------- المسح بالكاميرا ----------
+  function scanOnce(videoEl) {
+    return new Promise(async (resolve, reject) => {
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      } catch (e) {
+        return reject(new Error('ما قدرت أفتح الكاميرا. اسمح للمتصفح بالوصول للكاميرا.'));
+      }
+      videoEl.srcObject = stream;
+      videoEl.classList.remove('hidden');
+      await videoEl.play();
+      const c = document.createElement('canvas');
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      let done = false;
+      const finish = () => {
+        done = true;
+        stream.getTracks().forEach(t => t.stop());
+        videoEl.srcObject = null;
+        videoEl.classList.add('hidden');
+      };
+      const tick = () => {
+        if (done) return;
+        if (videoEl.readyState === videoEl.HAVE_ENOUGH_DATA) {
+          c.width = videoEl.videoWidth; c.height = videoEl.videoHeight;
+          ctx.drawImage(videoEl, 0, 0, c.width, c.height);
+          const img = ctx.getImageData(0, 0, c.width, c.height);
+          const code = jsQR(img.data, c.width, c.height, { inversionAttempts: 'dontInvert' });
+          if (code && code.data) { finish(); return resolve(code.data); }
+        }
+        requestAnimationFrame(tick);
+      };
+      tick();
+    });
+  }
+
+  // ---------- الإرسال ----------
+  let pc = null, dc = null, files = [];
+
+  $('files').onchange = e => {
+    files = [...e.target.files];
+    const total = files.reduce((a, f) => a + f.size, 0);
+    $('fileInfo').textContent = files.length ? `${files.length} ملف — ${(total / 1048576).toFixed(1)} MB` : '';
+  };
+
+  $('makeOffer').onclick = async () => {
+    if (!files.length) { alert('اختر الصور أول'); return; }
+    try {
+      // نطلب إذن الكاميرا قبل إنشاء الاتصال، عشان المتصفح يعطي عنوان الجوال الحقيقي (وإلا يخفيه)
+      try { const t = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); t.getTracks().forEach(x => x.stop()); } catch (e) {}
+      pc = new RTCPeerConnection(RTC_CONFIG);
+      dc = pc.createDataChannel('files');
+      dc.binaryType = 'arraybuffer';
+      dc.onopen = () => { $('sendStatus').textContent = 'تم الاتصال، جاري الإرسال...'; sendFiles(); };
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await waitIce(pc);
+      const text = encode(pc.localDescription);
+      showQr($('offerQr'), text);
+      $('offerTxt').value = text;
+      $('scanAnswer').disabled = false;
+      $('sendStatus').textContent = 'امسح الباركود من الجوال الثاني...';
+    } catch (e) { $('sendStatus').textContent = 'صار خطأ: ' + e.message; }
+  };
+
+  async function applyAnswer(txt) {
+    try {
+      await pc.setRemoteDescription(decode(txt));
+      $('sendStatus').textContent = 'جاري الاتصال...';
+    } catch (e) { $('sendStatus').textContent = e.message; }
+  }
+
+  $('scanAnswer').onclick = async () => {
+    try { await applyAnswer(await scanOnce($('vidS'))); }
+    catch (e) { $('sendStatus').textContent = e.message; }
+  };
+  $('useAnswer').onclick = () => applyAnswer($('answerPaste').value);
+
+  async function sendFiles() {
+    $('sendBarWrap').classList.remove('hidden');
+    const total = files.length;
+    try {
+      for (let i = 0; i < total; i++) {
+        const f = files[i];
+        dc.send(JSON.stringify({ k: 'meta', name: f.name, size: f.size, type: f.type, idx: i + 1, total }));
+        let offset = 0;
+        while (offset < f.size) {
+          const buf = await f.slice(offset, offset + CHUNK).arrayBuffer();
+          while (dc.bufferedAmount > 4 * 1024 * 1024) await new Promise(r => setTimeout(r, 50));
+          dc.send(buf);
+          offset += buf.byteLength;
+          $('sendBar').style.width = ((i + offset / f.size) / total * 100) + '%';
+        }
+        dc.send(JSON.stringify({ k: 'end' }));
+      }
+      dc.send(JSON.stringify({ k: 'all' }));
+      $('sendStatus').textContent = 'تم الإرسال ✔';
+    } catch (e) { $('sendStatus').textContent = 'توقّف الإرسال: ' + e.message; }
+  }
+
+  // ---------- الاستقبال ----------
+  let rpc = null, cur = null;
+
+  async function receiveOffer(txt) {
+    try {
+      const offer = decode(txt);
+      rpc = new RTCPeerConnection(RTC_CONFIG);
+      rpc.ondatachannel = e => {
+        const ch = e.channel;
+        ch.binaryType = 'arraybuffer';
+        ch.onopen = () => { $('recvStatus').textContent = 'تم الاتصال، بانتظار الملفات...'; };
+        ch.onmessage = onMsg;
+      };
+      await rpc.setRemoteDescription(offer);
+      const ans = await rpc.createAnswer();
+      await rpc.setLocalDescription(ans);
+      await waitIce(rpc);
+      const text = encode(rpc.localDescription);
+      showQr($('answerQr'), text);
+      $('answerTxt').value = text;
+      $('answerCard').classList.remove('hidden');
+      $('recvStatus').textContent = 'الآن خلّ الجوال الأول يمسح الباركود اللي تحت.';
+    } catch (e) { $('recvStatus').textContent = e.message; }
+  }
+
+  $('scanOffer').onclick = async () => {
+    try { await receiveOffer(await scanOnce($('vidR'))); }
+    catch (e) { $('recvStatus').textContent = e.message; }
+  };
+  $('useOffer').onclick = () => receiveOffer($('offerPaste').value);
+
+  function onMsg(e) {
+    if (typeof e.data === 'string') {
+      const m = JSON.parse(e.data);
+      if (m.k === 'meta') {
+        cur = { name: m.name, type: m.type, parts: [] };
+        $('recvStatus').textContent = `جاري الاستقبال ${m.idx} من ${m.total}: ${m.name}`;
+      } else if (m.k === 'end') {
+        addFile(cur.name, new Blob(cur.parts, { type: cur.type }));
+        cur = null;
+      } else if (m.k === 'all') {
+        $('recvStatus').textContent = 'وصلت كل الملفات ✔';
+      }
+    } else if (cur) {
+      cur.parts.push(e.data);
+    }
+  }
+
+  function addFile(name, blob) {
+    const row = document.createElement('div');
+    const a = document.createElement('a');
+    a.className = 'btn';
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.textContent = 'احفظ الملف: ' + name;
+    row.appendChild(a);
+
+    // الصور والفيديوهات: زر "احفظ في الصور" يفتح قائمة المشاركة في الجوال،
+    // ومنها يطلع خيار الحفظ في معرض الصور (آيفون وأندرويد)
+    const file = new File([blob], name, { type: blob.type });
+    const isMedia = /^(image|video)\//.test(blob.type);
+    if (isMedia && navigator.canShare && navigator.canShare({ files: [file] })) {
+      const s = document.createElement('button');
+      s.className = 'btn alt';
+      s.textContent = 'احفظ في الصور';
+      s.onclick = async () => {
+        try { await navigator.share({ files: [file], title: name }); }
+        catch (e) { if (e.name !== 'AbortError') alert('ما قدرت أفتح قائمة الحفظ. جرب زر احفظ الملف.'); }
+      };
+      row.appendChild(s);
+    }
+    $('list').appendChild(row);
+  }
+
+  // ---------- تنظيف ----------
+  function cleanup() {
+    try { dc && dc.close(); } catch (e) {}
+    try { pc && pc.close(); } catch (e) {}
+    try { rpc && rpc.close(); } catch (e) {}
+    pc = rpc = dc = null;
+    document.querySelectorAll('video').forEach(v => {
+      if (v.srcObject) { v.srcObject.getTracks().forEach(t => t.stop()); v.srcObject = null; }
+      v.classList.add('hidden');
+    });
+  }
+</script>
+</body>
+</html>
