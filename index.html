@@ -18,8 +18,8 @@
   .progress { height: 10px; background: #e2e8f0; border-radius: 6px; overflow: hidden; margin-top: 8px; }
   .progress div { height: 100%; background: #1a8cff; width: 0; }
   .hidden { display: none !important; }
+  #offerQr img, #answerQr img { width: 100%; max-width: 300px; height: auto; display: block; margin: 8px auto; image-rendering: pixelated; }
   details { margin-top: 10px; font-size: 13px; }
-  #offerQr img, #answerQr img { display: block; width: 100%; max-width: 380px; height: auto; margin: 8px auto; image-rendering: pixelated; }
 </style>
 </head>
 <body>
@@ -117,6 +117,9 @@
   // ---------- ترميز الاتصال ----------
   function encode(desc) { return btoa(unescape(encodeURIComponent(JSON.stringify({ t: desc.type, s: desc.sdp })))); }
   function decode(str) {
+    str = str.trim();
+    const k = str.indexOf('#o=');
+    if (k >= 0) str = str.slice(k + 3);   // الباركود صار رابط: ناخذ الكود اللي بعد #o=
     const o = JSON.parse(decodeURIComponent(escape(atob(str.trim()))));
     if (!o.t || !o.s) throw new Error('هذا ما هو كود نقل صحيح');
     return { type: o.t, sdp: o.s };
@@ -206,7 +209,8 @@
       await pc.setLocalDescription(offer);
       await waitIce(pc);
       const text = encode(pc.localDescription);
-      showQr($('offerQr'), text);
+      // الباركود رابط للصفحة نفسها، فكاميرا الجوال تفتحها مباشرة
+      showQr($('offerQr'), location.origin + location.pathname + '#o=' + text);
       $('offerTxt').value = text;
       $('scanAnswer').disabled = false;
       $('sendStatus').textContent = 'امسح الباركود من الجوال الثاني...';
@@ -254,6 +258,7 @@
   async function receiveOffer(txt) {
     try {
       const offer = decode(txt);
+      try { const t = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); t.getTracks().forEach(x => x.stop()); } catch (e) {}
       rpc = new RTCPeerConnection(RTC_CONFIG);
       rpc.ondatachannel = e => {
         const ch = e.channel;
@@ -342,6 +347,14 @@
       row.appendChild(s);
     }
     $('list').appendChild(row);
+  }
+
+  // لما الجوال الثاني يفتح الرابط من الباركود، الصفحة تبدأ الاتصال تلقائياً
+  if (location.hash.startsWith('#o=')) {
+    const offerTxt = location.hash.slice(3);
+    history.replaceState(null, '', location.pathname);
+    show('recv');
+    receiveOffer(offerTxt);
   }
 
   // ---------- تنظيف ----------
